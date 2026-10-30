@@ -32,7 +32,7 @@ Every command below is the one used to build the demo. The outputs come from the
 - **Network.** Machine 2 must reach machine 1: it joins through the inference cluster's API server, which is a NodePort on machine 1.
 - **Tools on machine 1:** `kubectl`, Helm 3, `jq` and `python3`. The vCluster Standalone installer adds the `vcluster` CLI.
 - **Disk.** The vLLM image is 9.2 GB (machine 1) and the Dynamo runtime image is 10.1 GB (machine 2). The models are small.
-- **A licence, for part 2 only.** Private nodes are a vCluster Platform feature. The Free tier includes them: you need an account, not a credit card. Part 1 needs no licence.
+- **A licence, for part 2 only.** Private nodes are a vCluster Platform feature. The Free tier includes them with no credit card, for up to 64 CPUs or 32 GPUs. How that cap counts these 128-thread servers was not tested: the demo used an existing licensed Platform instance. Part 1 needs no licence.
 
 Only have one GPU machine? Steps 1 to 3 give you part 1 on their own, and `./05-demo/demo.sh 1` runs it.
 
@@ -43,14 +43,14 @@ Only have one GPU machine? Steps 1 to 3 give you part 1 on their own, and `./05-
 | vCluster (Standalone and every tenant cluster) | 0.37.0, Kubernetes v1.36.0 |
 | HAMi | 2.10.0 |
 | vLLM (team endpoints) | 0.32.0 |
-| NVIDIA Dynamo | 1.6.0 |
+| NVIDIA Dynamo | 1.6.0 (its runtime image ships vLLM 0.31.0) |
 | NVIDIA device plugin (inference cluster) | 0.20.1 |
 | local-path-provisioner (inference cluster) | 0.0.37 |
 | Models | Qwen2.5-1.5B-Instruct (chat), Qwen2.5-Coder-1.5B-Instruct (code), Qwen2.5-0.5B-Instruct (docs), Qwen3-0.6B (inference). All public, so no Hugging Face token. |
 
 ## Step 1: turn machine 1 into the control plane cluster
 
-vCluster Standalone turns one Linux machine into a Kubernetes cluster without needing another cluster underneath. `joinNode` also makes the machine a worker, so it can run pods. Run everything on machine 1 as root.
+vCluster Standalone turns one Linux machine into a Kubernetes cluster without needing another cluster underneath. `joinNode` (on by default) also makes the machine a worker, so it can run pods. For production, vCluster's docs recommend `joinNode.enabled: false` and dedicated worker nodes, because pods on this machine share it with the control plane process and its credentials. Run everything on machine 1 as root.
 
 ```bash
 git clone https://github.com/saiyam1814/ai-factory-bare-metal && cd ai-factory-bare-metal
@@ -86,7 +86,7 @@ kubectl get node ai-factory-1 -o jsonpath='{.status.allocatable.nvidia\.com/gpu}
 # 4
 ```
 
-[`02-hami/values.yaml`](02-hami/values.yaml) does two things. It pins HAMi's kube-scheduler image to the cluster's version (v1.36.0), because the chart's default mirror may not have that tag. It also sets `deviceSplitCount: 4`, so HAMi cuts the GPU into at most four portions, which is why the node now shows 4.
+[`02-hami/values.yaml`](02-hami/values.yaml) does two things. It pulls the kube-scheduler image in HAMi's scheduler pod from the upstream registry, `registry.k8s.io`, instead of the chart's default mirror, `registry.cn-hangzhou.aliyuncs.com`, with the cluster's version (v1.36.0) as the tag, the same tag the chart would pick on its own. It also sets `deviceSplitCount: 4`, so up to four containers can share the GPU (the default is 10), which is why the node now shows 4.
 
 ## Step 3: a tenant cluster for each team
 
@@ -174,7 +174,10 @@ The control plane cluster never lists machine 2. Only the inference cluster can 
 Still with `KUBECONFIG=/root/inference.kubeconfig`:
 
 ```bash
-# A default StorageClass for Dynamo's etcd and NATS
+# Dynamo's etcd and NATS need a default StorageClass. vCluster already deploys the local-path
+# provisioner (v0.0.31) into a private-node cluster and marks its StorageClass as the default
+# (deploy.localPathProvisioner), so these two lines should be optional. The build ran them: the apply
+# updates it to v0.0.37 and drops the default-class annotation, and the patch puts it back.
 kubectl apply -f https://raw.githubusercontent.com/rancher/local-path-provisioner/v0.0.37/deploy/local-path-storage.yaml
 kubectl patch storageclass local-path -p '{"metadata":{"annotations":{"storageclass.kubernetes.io/is-default-class":"true"}}}'
 
@@ -273,13 +276,12 @@ pod "over-the-limit" deleted from default namespace
 
 HAMi-core refused the allocation because it would have taken the pod to 1,872,756,736 bytes against its 1,048,576,000-byte portion. The vLLM engines on the same GPU kept running.
 
-HAMi limits memory here, not compute. Add `nvidia.com/gpucores` to a pod's limits if you also want to cap its share of the GPU's compute.
+HAMi limits memory here, not compute. `nvidia.com/gpucores` sets a container's share of the GPU's compute, but with the default core policy in HAMi 2.10.0 that limit never takes effect, a bug fixed after the release ([HAMi-core#350](https://github.com/Project-HAMi/HAMi-core/issues/350)). Set `devices.nvidia.gpuCorePolicy: force` in the chart values to enforce it, and test it on your workload.
 
 ## Things that broke along the way
 
 - **Old installs fight for ports.** One server still had a restart-looping RKE2 cluster and an earlier Kubernetes install. Remove anything that already listens on the Kubernetes ports before step 1.
 - **`nouveau` instead of the NVIDIA driver.** One L4 came up on the open-source `nouveau` driver. Blacklist it, install the NVIDIA driver and reboot.
-- **HAMi's scheduler image.** Pin `kube-scheduler` to your cluster's exact version, as [`02-hami/values.yaml`](02-hami/values.yaml) does.
 - **The NVIDIA runtime must be containerd's default** on every GPU machine (step 1 for machine 1, `postJoinCommands` for machine 2). Without it, GPU pods don't get the driver libraries.
 - **The device plugin needs `nvidia.com/gpu.present=true`.** Without node feature discovery, nothing sets that label, and the plugin schedules nowhere.
 - **Private nodes need the licence.** Without vCluster Platform, the inference cluster's control plane refuses to start and logs `you are trying to use a vCluster pro feature 'Private Nodes'`.

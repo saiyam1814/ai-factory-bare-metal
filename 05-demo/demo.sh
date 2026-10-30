@@ -66,7 +66,7 @@ part1() {
   section "Part 1 · every team gets a portion of the GPU"
   say "Team chat asks for one GPU, but only 7,000 MiB of its memory. HAMi enforces that portion."
   run "grep -A2 'limits:' 03-team-clusters/chat.yaml"
-  say "Inside the team's pod, the GPU looks like a 7 GB card. Team docs sees 5 GB."
+  say "Inside the team's pod, the GPU looks like a 7,000 MiB card. Team docs sees 5,000 MiB."
   runq "kubectl --context team-chat exec deploy/chat -- nvidia-smi --query-gpu=name,memory.total --format=csv"
   runq "kubectl --context team-docs exec deploy/docs -- nvidia-smi --query-gpu=name,memory.total --format=csv"
 

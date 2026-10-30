@@ -1,6 +1,7 @@
 # HAMi 2.10.0 on the control plane cluster.
-# The chart's default kube-scheduler mirror may not have the matching tag, so pin the upstream image
-# to the cluster's Kubernetes version (vCluster 0.37.0 standalone defaults to v1.36.0).
+# Pull the kube-scheduler image in HAMi's scheduler pod from the upstream registry instead of the chart's
+# default mirror (registry.cn-hangzhou.aliyuncs.com). The tag is the cluster's version (vCluster 0.37.0
+# Standalone runs Kubernetes v1.36.0), which the chart would also pick on its own.
 scheduler:
   kubeScheduler:
     image:
@@ -8,5 +9,5 @@ scheduler:
       repository: kube-scheduler
       tag: v1.36.0
 devicePlugin:
-  # how many pods may share one GPU
+  # how many containers may share one GPU (the chart default is 10)
   deviceSplitCount: 4

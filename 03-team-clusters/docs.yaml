@@ -1,5 +1,5 @@
 # Team endpoint: one vLLM pod with an OpenAI-compatible API, on a portion of the shared L4.
-# Apply inside the team's tenant cluster: vcluster connect team-docs -n team-docs -- kubectl apply -f docs.yaml
+# Apply inside the team's tenant cluster: vcluster connect team-docs -n team-docs -s -- kubectl apply -f docs.yaml
 apiVersion: apps/v1
 kind: Deployment
 metadata:

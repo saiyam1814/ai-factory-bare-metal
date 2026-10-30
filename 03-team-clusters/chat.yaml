@@ -1,5 +1,5 @@
 # Team endpoint: one vLLM pod with an OpenAI-compatible API, on a portion of the shared L4.
-# Apply inside the team's tenant cluster: vcluster connect team-chat -n team-chat -- kubectl apply -f chat.yaml
+# Apply inside the team's tenant cluster: vcluster connect team-chat -n team-chat -s -- kubectl apply -f chat.yaml
 apiVersion: apps/v1
 kind: Deployment
 metadata:

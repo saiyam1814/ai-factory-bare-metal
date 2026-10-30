@@ -17,7 +17,7 @@ control plane cluster (vCluster Standalone)      private node of the inference c
 
 A one-machine version on a DGX Spark: [saiyam1814/mini-ai-factory](https://github.com/saiyam1814/mini-ai-factory)
 
-Every command below is the one used to build the demo. The outputs are from a run on 30 October 2026.
+Every command below is the one used to build the demo. The outputs come from the build on 24 October 2026 and from the running setup on 30 October 2026.
 
 ## What you need
 
@@ -95,23 +95,25 @@ Each team gets its own tenant cluster, with its own API server, CRDs and RBAC. I
 ```bash
 for t in chat code docs; do
   vcluster create team-$t -n team-$t --add=false --connect=false
-  vcluster connect team-$t -n team-$t -- kubectl apply -f 03-team-clusters/$t.yaml
 done
-
-# The first start downloads the model into /data/models/team-<name> on machine 1
-vcluster connect team-chat -n team-chat -- kubectl rollout status deploy/chat --timeout=20m
+vcluster list   # wait until all three are Running
 ```
 
-The deployments in [`03-team-clusters/`](03-team-clusters/) set `schedulerName: hami-scheduler`. vCluster copies each pod from the tenant cluster to the control plane cluster, where HAMi's scheduler places it on the GPU. Check what a team sees:
+`--add=false` keeps the team clusters out of vCluster Platform, even when the CLI is logged in to one. Only the inference cluster in step 4 needs the Platform.
+
+Then deploy each team's endpoint. `-s` keeps `vcluster connect` quiet, so you only see kubectl's output:
 
 ```bash
-vcluster connect team-chat -n team-chat -- kubectl exec deploy/chat -- \
-  nvidia-smi --query-gpu=name,memory.total --format=csv
-# name, memory.total [MiB]
-# NVIDIA L4, 7000 MiB
+for t in chat code docs; do
+  vcluster connect team-$t -n team-$t -s -- kubectl apply -f 03-team-clusters/$t.yaml
+done
+
+# The first start pulls the vLLM image and downloads the model into /data/models/team-<name> on machine 1
+vcluster connect team-chat -n team-chat -s -- kubectl rollout status deploy/chat --timeout=20m
+# deployment "chat" successfully rolled out
 ```
 
-And what the machine sees, three engines on one L4, each sized to its portion:
+The deployments in [`03-team-clusters/`](03-team-clusters/) set `schedulerName: hami-scheduler`. vCluster copies each pod from the tenant cluster to the control plane cluster, where HAMi's scheduler places it on the GPU. Step 5 shows what each team sees. On the machine, `nvidia-smi` shows three engines on one L4, each sized to its portion:
 
 ```text
 |    0   N/A  N/A           41035      C   VLLM::EngineCore                       6070MiB |
@@ -124,10 +126,10 @@ And what the machine sees, three engines on one L4, each sized to its portion:
 ### 4a. Connect the CLI to vCluster Platform
 
 ```bash
-vcluster platform login https://<your-platform-host> --access-key <your-access-key>
+vcluster platform login https://<your-platform-host> --access-key <your-access-key> --use-driver helm
 ```
 
-The demo used an existing vCluster Platform instance. If you don't have one, `vcluster platform start` installs vCluster Platform into the control plane cluster and walks you through activation. It installed fine on machine 1 but was never activated there, so that path is untested past the install.
+`--use-driver helm` keeps the CLI creating tenant clusters with Helm on machine 1, as in step 3. The demo used an existing vCluster Platform instance. If you don't have one, `vcluster platform start` installs vCluster Platform into the control plane cluster and walks you through activation. It installed fine on machine 1 but was never activated there, so that path is untested past the install.
 
 ### 4b. Create the inference cluster
 
@@ -151,7 +153,8 @@ vcluster create inference -n inference --upgrade --connect=false -f /root/infere
 On machine 1, create a join token:
 
 ```bash
-vcluster connect inference -n inference -- vcluster token create --expires=2h
+vcluster connect inference -n inference -s -- vcluster token create --expires=2h
+# curl -fsSLk "https://<machine-1-ip>:31824/node/join?token=<token>" | sh -
 ```
 
 It prints a `curl ... | sh -` command. Run that command on machine 2 as root. It installs containerd and the kubelet, joins the node, and runs the post-join commands. Back on machine 1:
@@ -175,8 +178,8 @@ Still with `KUBECONFIG=/root/inference.kubeconfig`:
 kubectl apply -f https://raw.githubusercontent.com/rancher/local-path-provisioner/v0.0.37/deploy/local-path-storage.yaml
 kubectl patch storageclass local-path -p '{"metadata":{"annotations":{"storageclass.kubernetes.io/is-default-class":"true"}}}'
 
-# The NVIDIA device plugin, for whole GPUs. It only runs on nodes with this label,
-# which node feature discovery would normally set.
+# The NVIDIA device plugin, for whole GPUs. It only runs on nodes with a GPU label, such as
+# the NVIDIA PCI label that node feature discovery sets, or this one.
 kubectl label node ai-factory-2 nvidia.com/gpu.present=true --overwrite
 helm repo add nvdp https://nvidia.github.io/k8s-device-plugin && helm repo update nvdp
 helm upgrade --install nvdp nvdp/nvidia-device-plugin --version 0.20.1 \
@@ -211,9 +214,17 @@ kubectl get dynamographdeployments
 [`make-kubeconfig.sh`](05-demo/make-kubeconfig.sh) builds `05-demo/demo.kubeconfig` with five short contexts: `factory` (the control plane cluster), `team-chat`, `team-code`, `team-docs` and `inference`. The team contexts use each tenant cluster's ClusterIP service, so they only work on machine 1.
 
 ```bash
-MACHINE_1_IP=$MACHINE_1_IP ./05-demo/make-kubeconfig.sh
+./05-demo/make-kubeconfig.sh   # uses MACHINE_1_IP from step 1
+# factory    ai-factory-1 Ready
+# team-chat  ai-factory-1 Ready
+# team-code  ai-factory-1 Ready
+# team-docs  ai-factory-1 Ready
+# inference  ai-factory-2 Ready
+# wrote /root/ai-factory-bare-metal/05-demo/demo.kubeconfig
 ./05-demo/demo.sh      # both parts; ./05-demo/demo.sh 1 or ./05-demo/demo.sh 2 for one part
 ```
+
+To run commands yourself, `export KUBECONFIG=$PWD/05-demo/demo.kubeconfig` and use `--context factory`, `--context team-chat` and so on.
 
 Every command waits for Enter, so you set the pace. When a screen is done, one more Enter clears it and starts the next. Part 2 starts a port-forward to the Dynamo frontend and stops it on exit. What you should see:
 
@@ -241,14 +252,26 @@ $ ask $INFERENCE Qwen/Qwen3-0.6B "$LONG" 30     # the same prompt again
 
 ## What happens when a team asks for more than its portion
 
-A test pod in `team-chat` with a 1,000 MiB portion allocates 600 MiB, then 1,000 MiB more:
+[`03-team-clusters/over-the-limit.yaml`](03-team-clusters/over-the-limit.yaml) is a test pod with a 1,000 MiB portion. It allocates 600 MiB, then 1,000 MiB more. With the kubeconfig from step 5:
 
 ```text
-[HAMI-core ERROR (pid:1 thread=136919227430720 allocator.c:52)]: Device 0 OOM 1872756736 / 1048576000
+$ kubectl --context team-chat apply -f 03-team-clusters/over-the-limit.yaml
+pod/over-the-limit created
+$ kubectl --context team-chat wait --for=jsonpath='{.status.phase}'=Succeeded pod/over-the-limit --timeout=3m
+pod/over-the-limit condition met
+$ kubectl --context team-chat logs over-the-limit
+[HAMI-core ERROR (pid:1 thread=132318912436032 allocator.c:52)]: Device 0 OOM 1872756736 / 1048576000
+[W1030 09:41:45.917487594 CUDACachingAllocator.cpp:3933] memory allocation failed with OOM on device 0 while trying to allocate 1048576000 bytes (free: 224395264, total: 1048576000).
+[HAMI-core ERROR (pid:1 thread=132318912436032 allocator.c:52)]: Device 0 OOM 1872756736 / 1048576000
+[W1030 09:41:45.917578076 CUDACachingAllocator.cpp:3933] memory allocation failed with OOM on device 0 while trying to allocate 1048576000 bytes (free: 224395264, total: 1048576000).
 this pod sees: NVIDIA L4, 1000 MiB
 allocate 600 MiB: ok
 allocate 1000 MiB more: CUDA out of memory. Tried to allocate 1000.00 MiB.
+$ kubectl --context team-chat delete pod over-the-limit
+pod "over-the-limit" deleted from default namespace
 ```
+
+HAMi-core refused the allocation because it would have taken the pod to 1,872,756,736 bytes against its 1,048,576,000-byte portion. The vLLM engines on the same GPU kept running.
 
 HAMi limits memory here, not compute. Add `nvidia.com/gpucores` to a pod's limits if you also want to cap its share of the GPU's compute.
 
@@ -260,7 +283,7 @@ HAMi limits memory here, not compute. Add `nvidia.com/gpucores` to a pod's limit
 - **The NVIDIA runtime must be containerd's default** on every GPU machine (step 1 for machine 1, `postJoinCommands` for machine 2). Without it, GPU pods don't get the driver libraries.
 - **The device plugin needs `nvidia.com/gpu.present=true`.** Without node feature discovery, nothing sets that label, and the plugin schedules nowhere.
 - **Private nodes need the licence.** Without vCluster Platform, the inference cluster's control plane refuses to start and logs `you are trying to use a vCluster pro feature 'Private Nodes'`.
-- **The Dynamo operator restarts.** It restarts once on first boot while it writes its webhook certificate, and that is expected. Over the next five days it restarted 25 more times. The last restart logged `leader election lost`: renewing its lease against the API server on machine 1 had timed out. Serving was not affected.
+- **The Dynamo operator restarts.** It restarts once on first boot while it writes its webhook certificate, and that is expected. Over the next five days it restarted 24 more times, 25 in total. The last restart logged `leader election lost`: renewing its lease against the API server on machine 1 had timed out. Serving was not affected.
 - **Qwen3 thinks before it answers.** [`ask.py`](05-demo/ask.py) sends `"chat_template_kwargs": {"enable_thinking": false}`. Without it, every answer starts with an empty `<think></think>` block.
 - **The KV cache demo needs a new prompt on every run.** `demo.sh` puts a random number at the start of the long prompt. Otherwise the first send already hits the cache.
 

@@ -1,0 +1,30 @@
+# Test pod: asks HAMi for a 1,000 MiB portion of the L4, then tries to allocate 1,600 MiB in total.
+# Apply inside a team's tenant cluster: vcluster connect team-chat -n team-chat -s -- kubectl apply -f over-the-limit.yaml
+# It uses the vLLM image only because that image is already on machine 1 and ships PyTorch.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: over-the-limit
+spec:
+  schedulerName: hami-scheduler
+  restartPolicy: Never
+  containers:
+    - name: test
+      image: vllm/vllm-openai:v0.32.0
+      command: ["python3", "-c"]
+      args:
+        - |
+          import torch
+          free, total = torch.cuda.mem_get_info()
+          print(f"this pod sees: {torch.cuda.get_device_name(0)}, {total // 2**20} MiB")
+          a = torch.empty(600 * 2**20, dtype=torch.uint8, device="cuda")
+          print("allocate 600 MiB: ok")
+          try:
+              b = torch.empty(1000 * 2**20, dtype=torch.uint8, device="cuda")
+              print("allocate 1000 MiB more: ok, the limit was NOT enforced")
+          except torch.OutOfMemoryError as e:
+              print("allocate 1000 MiB more:", str(e).split(". ")[0] + ".", str(e).split(". ")[1] + ".")
+      resources:
+        limits:
+          nvidia.com/gpu: 1
+          nvidia.com/gpumem: 1000

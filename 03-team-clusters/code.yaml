@@ -1,0 +1,71 @@
+# Team endpoint: one vLLM pod with an OpenAI-compatible API, on a portion of the shared L4.
+# Apply inside the team's tenant cluster: vcluster connect team-code -n team-code -- kubectl apply -f code.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: code
+  labels:
+    app: code
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: code
+  template:
+    metadata:
+      labels:
+        app: code
+    spec:
+      schedulerName: hami-scheduler
+      containers:
+        - name: vllm
+          image: vllm/vllm-openai:v0.32.0
+          command: ["vllm", "serve"]
+          args:
+            - Qwen/Qwen2.5-Coder-1.5B-Instruct
+            - --served-model-name=code
+            - --gpu-memory-utilization=0.85
+            - --max-model-len=4096
+            - --enforce-eager
+          env:
+            - name: HF_HOME
+              value: /models
+          ports:
+            - containerPort: 8000
+          resources:
+            limits:
+              nvidia.com/gpu: 1
+              nvidia.com/gpumem: 7000
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            periodSeconds: 10
+            failureThreshold: 90
+          volumeMounts:
+            - name: models
+              mountPath: /models
+            - name: shm
+              mountPath: /dev/shm
+      volumes:
+        - name: models
+          hostPath:
+            path: /data/models/team-code
+            type: DirectoryOrCreate
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 2Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: code
+spec:
+  selector:
+    app: code
+  ports:
+    - port: 8000
+      targetPort: 8000

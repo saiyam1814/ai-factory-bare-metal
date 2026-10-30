@@ -1,0 +1,12 @@
+# vCluster Standalone on machine 1: this one Linux machine becomes the control plane cluster,
+# and joins itself as a worker so it can run pods.
+# Fill in the address first: MACHINE_1_IP=<address> envsubst < vcluster.yaml > /root/vcluster.yaml
+controlPlane:
+  standalone:
+    enabled: true
+    advertiseAddress: ${MACHINE_1_IP}
+    joinNode:
+      enabled: true
+  proxy:
+    extraSANs:
+      - ${MACHINE_1_IP}

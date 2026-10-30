@@ -1,0 +1,21 @@
+# The inference tenant cluster. Private nodes only: machine 2 joins it as its only node,
+# so nothing else ever runs on that machine. Its control plane runs on machine 1.
+# Fill in the address first: MACHINE_1_IP=<address> envsubst < vcluster.yaml > /root/inference-vcluster.yaml
+# After the first create, step 4 adds controlPlane.endpoint (machine 1's address and the API server's NodePort).
+privateNodes:
+  enabled: true
+  joinNode:
+    # make the NVIDIA runtime containerd's default on the joining GPU node
+    postJoinCommands:
+      - nvidia-ctk runtime configure --runtime=containerd --set-as-default
+      - systemctl restart containerd
+controlPlane:
+  service:
+    spec:
+      type: NodePort
+  proxy:
+    extraSANs:
+      - ${MACHINE_1_IP}
+networking:
+  podCIDR: 10.64.0.0/16
+  serviceCIDR: 10.128.0.0/16

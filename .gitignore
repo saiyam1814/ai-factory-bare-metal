@@ -1,0 +1,4 @@
+# kubeconfigs hold cluster credentials
+*.kubeconfig
+kubeconfig*.yaml
+.DS_Store

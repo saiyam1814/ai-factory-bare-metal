@@ -5,10 +5,17 @@ This is the demo from my keynote "Will everyone build an AI Factory?" at Contain
 - **Part 1, machine 1: three teams, one GPU.** Each team gets its own tenant cluster and a portion of one L4, enforced by HAMi. Each team serves a small model with vLLM.
 - **Part 2, machine 2: an inference cluster on its own machine.** Machine 2 joins the inference tenant cluster as a private node, so nothing else can run on it. NVIDIA Dynamo runs prefill on one L4 and decode on the other.
 
-![Machine 1 runs the control plane cluster, three team tenant clusters with vLLM on portions of one L4, and the inference cluster's control plane. Machine 2 is the inference cluster's private node, with Dynamo prefill and decode on two L4s.](images/01-two-machines.png)
+```text
+machine 1: ai-factory-1, 1x L4                   machine 2: ai-factory-2, 2x L4
+control plane cluster (vCluster Standalone)      private node of the inference cluster
+├── HAMi: scheduler + device plugin              ├── Dynamo frontend + KV-aware router
+├── team-chat: vLLM on 7,000 MiB of the L4       ├── prefill worker on GPU 1
+├── team-code: vLLM on 7,000 MiB of the L4       └── decode worker on GPU 2
+├── team-docs: vLLM on 5,000 MiB of the L4
+└── inference: control plane only, its node is machine 2
+```
 
-- A four-minute recording of the demo, made for the talk: [recording/demo.mp4](recording/demo.mp4)
-- A one-machine version on a DGX Spark: [saiyam1814/mini-ai-factory](https://github.com/saiyam1814/mini-ai-factory)
+A one-machine version on a DGX Spark: [saiyam1814/mini-ai-factory](https://github.com/saiyam1814/mini-ai-factory)
 
 Every command below is the one used to build the demo. The outputs are from a run on 30 October 2026.
 
@@ -112,8 +119,6 @@ And what the machine sees, three engines on one L4, each sized to its portion:
 |    0   N/A  N/A           41633      C   VLLM::EngineCore                       4420MiB |
 ```
 
-![One L4 with 23,034 MiB in portions: team-chat 7,000 MiB (vLLM uses 6,070), team-code 7,000 MiB (6,070), team-docs 5,000 MiB (4,420), 4,034 MiB free.](images/02-gpu-portions.png)
-
 ## Step 4: the inference cluster, with machine 2 as its private node
 
 ### 4a. Connect the CLI to vCluster Platform
@@ -160,8 +165,6 @@ kubectl get nodes
 ```
 
 The control plane cluster never lists machine 2. Only the inference cluster can schedule onto it.
-
-![Three team tenant clusters run on ai-factory-1, the shared node of the control plane cluster. The inference tenant cluster runs on ai-factory-2, a private node the control plane cluster does not list.](images/04-who-uses-which-machine.png)
 
 ### 4d. Storage, GPUs and Dynamo inside the inference cluster
 
@@ -236,8 +239,6 @@ $ ask $INFERENCE Qwen/Qwen3-0.6B "$LONG" 30     # the same prompt again
 0.28s  prompt=1475 cached=1472 answer_tokens=30
 ```
 
-![A request goes to the Dynamo frontend, then prefill on GPU 1, then decode on GPU 2. The same 1,475-token prompt takes 1.01 s the first time and 0.28 s the second.](images/05-one-request-two-gpus.png)
-
 ## What happens when a team asks for more than its portion
 
 A test pod in `team-chat` with a 1,000 MiB portion allocates 600 MiB, then 1,000 MiB more:
@@ -248,8 +249,6 @@ this pod sees: NVIDIA L4, 1000 MiB
 allocate 600 MiB: ok
 allocate 1000 MiB more: CUDA out of memory. Tried to allocate 1000.00 MiB.
 ```
-
-![HAMi's scheduler places the pod on a GPU with room for its portion. Inside the container, HAMi-core sits between the CUDA runtime and the driver, shows the portion as the whole card, and refuses allocations past it.](images/03-how-hami-enforces.png)
 
 HAMi limits memory here, not compute. Add `nvidia.com/gpucores` to a pod's limits if you also want to cap its share of the GPU's compute.
 

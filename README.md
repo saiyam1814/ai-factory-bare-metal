@@ -7,7 +7,7 @@ This is the demo from my keynote "Will everyone build an AI Factory?" at Contain
 
 ![Machine 1 runs the control plane cluster, three team tenant clusters with vLLM on portions of one L4, and the inference cluster's control plane. Machine 2 is the inference cluster's private node, with Dynamo prefill and decode on two L4s.](images/01-two-machines.png)
 
-- The four-minute recording from the talk: [recording/demo.mp4](recording/demo.mp4)
+- A four-minute recording of the demo, made for the talk: [recording/demo.mp4](recording/demo.mp4)
 - A one-machine version on a DGX Spark: [saiyam1814/mini-ai-factory](https://github.com/saiyam1814/mini-ai-factory)
 
 Every command below is the one used to build the demo. The outputs are from a run on 30 October 2026.
